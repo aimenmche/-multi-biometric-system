@@ -8,16 +8,25 @@ let regFaceStream = null;
 function showMessage(msg, type, containerId) {
     const el = document.getElementById(containerId || 'message');
     if (!el) return;
-    el.innerHTML = `<div class="alert alert-${type}">${msg}</div>`;
-    setTimeout(() => { el.innerHTML = ''; }, 5000);
+    const allowedTypes = ['success', 'error', 'info'];
+    const safeType = allowedTypes.includes(type) ? type : 'info';
+    el.innerHTML = `<div class="alert alert-${safeType}">${escapeHtml(msg)}</div>`;
+    if (el._msgTimer) clearTimeout(el._msgTimer);
+    el._msgTimer = setTimeout(() => { el.innerHTML = ''; el._msgTimer = null; }, 5000);
 }
 
-function selectLoginOption(method) {
+function selectLoginOption(method, element) {
+    if (!['password', 'face', 'fingerprint'].includes(method)) return;
     currentLoginMethod = method;
     document.querySelectorAll('.biometric-option').forEach(el => el.classList.remove('selected'));
-    event.target.closest('.biometric-option').classList.add('selected');
+    let target = element;
+    if (!target && typeof event !== 'undefined' && event && event.target && event.target.closest) {
+        target = event.target.closest('.biometric-option');
+    }
+    if (target && target.classList) target.classList.add('selected');
     document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
-    document.getElementById(`${method}-login`).classList.add('active');
+    const panel = document.getElementById(`${method}-login`);
+    if (panel) panel.classList.add('active');
 }
 
 async function handlePasswordLogin(e) {
@@ -40,13 +49,19 @@ async function handlePasswordLogin(e) {
     }
 }
 
+function _utf8Length(str) {
+    if (typeof TextEncoder !== 'undefined') {
+        return new TextEncoder().encode(str).length;
+    }
+    return unescape(encodeURIComponent(str)).length;
+}
+
 async function handleRegister(e) {
     e.preventDefault();
     const fullName = document.getElementById('fullName').value.trim();
     const username = document.getElementById('username').value.trim();
     const email = document.getElementById('email').value.trim();
     const password = document.getElementById('password').value;
-    const role = document.getElementById('role').value;
 
     if (!fullName || !username || !email || !password) {
         showMessage('Please fill in all fields', 'error');
@@ -56,19 +71,26 @@ async function handleRegister(e) {
         showMessage('Password must be at least 6 characters', 'error');
         return;
     }
+    if (_utf8Length(password) > 72) {
+        showMessage('Password must be at most 72 bytes (UTF-8)', 'error');
+        return;
+    }
 
     try {
-        const result = await registerUser({ username, email, password, full_name: fullName, role });
+        // Role is assigned by the server (always student on public signup).
+        const result = await registerUser({ username, email, password, full_name: fullName });
         setToken(result.access_token, true);
         setStoredUser(result.user, true);
 
         const userId = result.user.id;
+        const warnings = [];
 
         if (regCapturedFaceImage && regBiometricTypes.includes('face')) {
             try {
-                await registerBiometric(userId, 'face', regCapturedFaceImage);
+                await apiRegisterBiometric(userId, 'face', regCapturedFaceImage);
             } catch (e) {
                 console.warn('Face registration during signup:', e.message);
+                warnings.push('face: ' + e.message);
             }
         }
 
@@ -76,15 +98,21 @@ async function handleRegister(e) {
             const fpCode = document.getElementById('regFingerprintCode').value.trim();
             if (fpCode) {
                 try {
-                    await registerBiometric(userId, 'fingerprint', fpCode);
+                    await apiRegisterBiometric(userId, 'fingerprint', fpCode);
                 } catch (e) {
                     console.warn('Fingerprint registration during signup:', e.message);
+                    warnings.push('fingerprint: ' + e.message);
                 }
             }
         }
 
-        showMessage('Account created successfully! Redirecting...', 'success');
-        setTimeout(() => { window.location.href = 'dashboard.html'; }, 1000);
+        if (warnings.length > 0) {
+            showMessage('Account created, but biometric enrollment failed (' + warnings.join('; ') + '). You can retry from the dashboard.', 'info');
+            setTimeout(() => { window.location.href = 'dashboard.html'; }, 4000);
+        } else {
+            showMessage('Account created successfully! Redirecting...', 'success');
+            setTimeout(() => { window.location.href = 'dashboard.html'; }, 1000);
+        }
     } catch (err) {
         showMessage(err.message, 'error');
     }
@@ -93,6 +121,7 @@ async function handleRegister(e) {
 function toggleRegBiometric(type) {
     const option = document.getElementById(`reg-${type}-option`);
     const section = document.getElementById(`reg-${type}-section`);
+    if (!option || !section) return;
 
     if (regBiometricTypes.includes(type)) {
         regBiometricTypes = regBiometricTypes.filter(t => t !== type);
@@ -165,7 +194,7 @@ async function loginWithFace() {
     }
 
     try {
-        const result = await loginWithFace(capturedFaceImage);
+        const result = await apiLoginWithFace(capturedFaceImage);
         setToken(result.access_token, true);
         setStoredUser(result.user, true);
         window.location.href = 'dashboard.html';
@@ -182,7 +211,7 @@ async function loginWithFingerprint() {
     }
 
     try {
-        const result = await loginWithFingerprint(code);
+        const result = await apiLoginWithFingerprint(code);
         setToken(result.access_token, true);
         setStoredUser(result.user, true);
         window.location.href = 'dashboard.html';
@@ -258,7 +287,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const token = getToken();
     const currentPage = window.location.pathname.split('/').pop();
 
-    if (currentPage === 'dashboard.html' || currentPage === 'admin.html') {
+    if (currentPage === 'dashboard.html') {
         if (!token) {
             window.location.href = 'index.html';
             return;
@@ -296,7 +325,7 @@ function renderProfile(user) {
 
     const badge = document.getElementById('roleBadge');
     if (badge) {
-        badge.innerHTML = `<span class="badge ${user.role === 'admin' ? 'badge-admin' : 'badge-student'}">${user.role}</span>`;
+        badge.innerHTML = `<span class="badge ${user.role === 'admin' ? 'badge-admin' : 'badge-student'}">${escapeHtml(user.role)}</span>`;
     }
 
     const userEl = document.getElementById('userInfo');
@@ -305,10 +334,10 @@ function renderProfile(user) {
     }
 
     info.innerHTML = `
-        <div style="margin-bottom:12px"><strong style="color:#aaa">Full Name:</strong> <span style="color:#fff">${user.full_name}</span></div>
-        <div style="margin-bottom:12px"><strong style="color:#aaa">Username:</strong> <span style="color:#fff">${user.username}</span></div>
-        <div style="margin-bottom:12px"><strong style="color:#aaa">Email:</strong> <span style="color:#fff">${user.email}</span></div>
-        <div style="margin-bottom:12px"><strong style="color:#aaa">Role:</strong> <span style="color:#fff;text-transform:capitalize">${user.role}</span></div>
+        <div style="margin-bottom:12px"><strong style="color:#aaa">Full Name:</strong> <span style="color:#fff">${escapeHtml(user.full_name)}</span></div>
+        <div style="margin-bottom:12px"><strong style="color:#aaa">Username:</strong> <span style="color:#fff">${escapeHtml(user.username)}</span></div>
+        <div style="margin-bottom:12px"><strong style="color:#aaa">Email:</strong> <span style="color:#fff">${escapeHtml(user.email)}</span></div>
+        <div style="margin-bottom:12px"><strong style="color:#aaa">Role:</strong> <span style="color:#fff;text-transform:capitalize">${escapeHtml(user.role)}</span></div>
         <div><strong style="color:#aaa">Status:</strong> <span class="badge ${user.is_active ? 'badge-active' : 'badge-inactive'}">${user.is_active ? 'Active' : 'Inactive'}</span></div>
     `;
 }
@@ -319,20 +348,23 @@ async function loadAttendanceRecords() {
 
     try {
         const result = await getMyAttendance(10);
-        const today = new Date().toDateString();
-        let checkedInToday = false;
+        const utcToday = new Date().toISOString().slice(0, 10);
+        let checkedInToday = typeof result.checked_in_today === 'boolean' ? result.checked_in_today : false;
 
         let html = '<h3 style="margin-bottom:12px">Recent Attendance</h3>';
         if (result.records && result.records.length > 0) {
             html += '<table><thead><tr><th>Date</th><th>Time</th><th>Method</th><th>Status</th></tr></thead><tbody>';
             result.records.forEach(r => {
                 const dt = new Date(r.timestamp);
-                if (dt.toDateString() === today) checkedInToday = true;
+                const validDate = !isNaN(dt.getTime());
+                if (typeof result.checked_in_today !== 'boolean' && validDate) {
+                    if (dt.toISOString().slice(0, 10) === utcToday) checkedInToday = true;
+                }
                 html += `<tr>
-                    <td>${dt.toLocaleDateString()}</td>
-                    <td>${dt.toLocaleTimeString()}</td>
-                    <td><span class="badge badge-student">${r.method}</span></td>
-                    <td><span class="badge badge-active">${r.status}</span></td>
+                    <td>${validDate ? dt.toLocaleDateString() : 'Unknown'}</td>
+                    <td>${validDate ? dt.toLocaleTimeString() : 'Unknown'}</td>
+                    <td><span class="badge badge-student">${escapeHtml(r.method)}</span></td>
+                    <td><span class="badge badge-active">${escapeHtml(r.status)}</span></td>
                 </tr>`;
             });
             html += '</tbody></table>';
@@ -352,7 +384,7 @@ async function loadAttendanceRecords() {
             checkInBtn.textContent = checkedInToday ? 'Already Checked In' : 'Check In Now';
         }
     } catch (err) {
-        container.innerHTML = `<p style="color:#e74c3c">Error loading attendance: ${err.message}</p>`;
+        container.innerHTML = `<p style="color:#e74c3c">Error loading attendance: ${escapeHtml(err.message)}</p>`;
     }
 }
 
@@ -378,11 +410,14 @@ async function loadBiometricList() {
         if (biometrics && biometrics.length > 0) {
             let html = '<table><thead><tr><th>Type</th><th>Registered On</th></tr></thead><tbody>';
             biometrics.forEach(b => {
-                const dt = b.created_at ? new Date(b.created_at).toLocaleDateString() : 'Unknown';
-                const icon = b.biometric_type === 'face' ? '👤' : '🖐️';
+                const dtObj = b.created_at ? new Date(b.created_at) : null;
+                const dt = dtObj && !isNaN(dtObj.getTime()) ? dtObj.toLocaleDateString() : 'Unknown';
+                const bType = String(b.biometric_type || '');
+                const icon = bType === 'face' ? '👤' : '🖐️';
+                const label = bType ? bType.charAt(0).toUpperCase() + bType.slice(1) : 'Unknown';
                 html += `<tr>
-                    <td>${icon} ${b.biometric_type.charAt(0).toUpperCase() + b.biometric_type.slice(1)}</td>
-                    <td>${dt}</td>
+                    <td>${icon} ${escapeHtml(label)}</td>
+                    <td>${escapeHtml(dt)}</td>
                 </tr>`;
             });
             html += '</tbody></table>';
@@ -391,7 +426,7 @@ async function loadBiometricList() {
             container.innerHTML = '<p style="color:#888">No biometric data registered. Click "Add" to register.</p>';
         }
     } catch (err) {
-        container.innerHTML = `<p style="color:#e74c3c">Error: ${err.message}</p>`;
+        container.innerHTML = `<p style="color:#e74c3c">Error: ${escapeHtml(err.message)}</p>`;
     }
 }
 
@@ -491,8 +526,12 @@ function handleModalFaceUpload(event) {
 async function submitFaceBiometric() {
     if (!modalFaceImage) return;
     const user = getStoredUser();
+    if (!user) {
+        showMessage('Please log in again before registering biometrics', 'error');
+        return;
+    }
     try {
-        await registerBiometric(user.id, 'face', modalFaceImage);
+        await apiRegisterBiometric(user.id, 'face', modalFaceImage);
         showMessage('Face biometric registered successfully!', 'success');
         closeBiometricModal();
         loadBiometricList();
@@ -517,8 +556,12 @@ async function submitFingerprintBiometric() {
     const code = document.getElementById('modalFingerprintCode').value.trim();
     if (!code) { showMessage('Please enter a fingerprint code', 'error'); return; }
     const user = getStoredUser();
+    if (!user) {
+        showMessage('Please log in again before registering biometrics', 'error');
+        return;
+    }
     try {
-        await registerBiometric(user.id, 'fingerprint', code);
+        await apiRegisterBiometric(user.id, 'fingerprint', code);
         showMessage('Fingerprint biometric registered successfully!', 'success');
         closeBiometricModal();
         loadBiometricList();

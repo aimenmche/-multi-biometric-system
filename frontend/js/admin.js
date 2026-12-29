@@ -16,31 +16,44 @@ document.addEventListener('DOMContentLoaded', function() {
     loadAdminDashboard();
 });
 
+function _setText(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+}
+
 async function loadAdminDashboard() {
-    try {
-        const [usersRes, attendanceRes] = await Promise.all([
-            adminGetUsers(),
-            adminGetAttendance(1000),
-        ]);
+    // Always load the users table independently of stat-card requests.
+    loadUsers();
 
-        const totalUsers = usersRes.total || 0;
-        document.getElementById('totalUsers').textContent = totalUsers;
+    const today = new Date().toISOString().split('T')[0];
+    const results = await Promise.allSettled([
+        adminGetUsers(),
+        getAttendanceSummary(today),
+        getBiometricSummary(),
+    ]);
 
-        const today = new Date().toISOString().split('T')[0];
-        let todayCount = 0;
-        if (attendanceRes.records) {
-            attendanceRes.records.forEach(r => {
-                if (r.timestamp && r.timestamp.startsWith(today)) todayCount++;
-            });
-        }
-        document.getElementById('todayAttendance').textContent = todayCount;
+    const [usersResult, summaryResult, bioResult] = results;
 
-        const summary = await getAttendanceSummary(today);
-        document.getElementById('biometricCount').textContent = summary.total || 0;
+    if (usersResult.status === 'fulfilled') {
+        _setText('totalUsers', usersResult.value.total || 0);
+    }
 
-        loadUsers();
-    } catch (err) {
-        showMessage('Error loading dashboard: ' + err.message, 'error');
+    if (summaryResult.status === 'fulfilled') {
+        _setText('todayAttendance', summaryResult.value.total || 0);
+    } else {
+        _setText('todayAttendance', '–');
+        console.warn('Could not load attendance summary:', summaryResult.reason);
+    }
+
+    if (bioResult.status === 'fulfilled') {
+        _setText('biometricCount', bioResult.value.total || 0);
+    } else {
+        _setText('biometricCount', '–');
+        console.warn('Could not load biometric summary:', bioResult.reason);
+    }
+
+    if (results.some(r => r.status === 'rejected')) {
+        showMessage('Some dashboard statistics could not be loaded.', 'info');
     }
 }
 
@@ -48,7 +61,8 @@ async function loadUsers() {
     const container = document.getElementById('usersTable');
     if (!container) return;
 
-    const search = document.getElementById('userSearch')?.value.trim();
+    const searchEl = document.getElementById('userSearch');
+    const search = searchEl && searchEl.value ? searchEl.value.trim() : '';
     container.innerHTML = '<div class="loading"></div>';
 
     try {
@@ -61,24 +75,25 @@ async function loadUsers() {
 
         let html = '<table><thead><tr><th>ID</th><th>Username</th><th>Full Name</th><th>Email</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
         result.users.forEach(u => {
+            const uid = Number(u.id);
             html += `<tr>
-                <td>${u.id}</td>
-                <td>${u.username}</td>
-                <td>${u.full_name}</td>
-                <td>${u.email}</td>
-                <td><span class="badge ${u.role === 'admin' ? 'badge-admin' : 'badge-student'}">${u.role}</span></td>
+                <td>${uid}</td>
+                <td>${escapeHtml(u.username)}</td>
+                <td>${escapeHtml(u.full_name)}</td>
+                <td>${escapeHtml(u.email)}</td>
+                <td><span class="badge ${u.role === 'admin' ? 'badge-admin' : 'badge-student'}">${escapeHtml(u.role)}</span></td>
                 <td><span class="badge ${u.is_active ? 'badge-active' : 'badge-inactive'}">${u.is_active ? 'Active' : 'Inactive'}</span></td>
                 <td>
-                    <button onclick="viewUser(${u.id})" class="btn btn-secondary" style="padding:6px 12px;font-size:0.8rem">View</button>
-                    <button onclick="toggleUserStatus(${u.id})" class="btn ${u.is_active ? 'btn-danger' : 'btn-success'}" style="padding:6px 12px;font-size:0.8rem">${u.is_active ? 'Deactivate' : 'Activate'}</button>
-                    <button onclick="deleteUser(${u.id})" class="btn btn-danger" style="padding:6px 12px;font-size:0.8rem">Delete</button>
+                    <button onclick="viewUser(${uid})" class="btn btn-secondary" style="padding:6px 12px;font-size:0.8rem">View</button>
+                    <button onclick="toggleUserStatus(${uid})" class="btn ${u.is_active ? 'btn-danger' : 'btn-success'}" style="padding:6px 12px;font-size:0.8rem">${u.is_active ? 'Deactivate' : 'Activate'}</button>
+                    <button onclick="deleteUser(${uid})" class="btn btn-danger" style="padding:6px 12px;font-size:0.8rem">Delete</button>
                 </td>
             </tr>`;
         });
         html += '</tbody></table>';
         container.innerHTML = html;
     } catch (err) {
-        container.innerHTML = `<p style="color:#e74c3c">Error: ${err.message}</p>`;
+        container.innerHTML = `<p style="color:#e74c3c">Error: ${escapeHtml(err.message)}</p>`;
     }
 }
 
@@ -98,13 +113,14 @@ async function viewUser(userId) {
 
     try {
         const user = await adminGetUser(userId);
+        const uid = Number(user.id);
         title.textContent = `User: ${user.full_name}`;
         body.innerHTML = `
-            <div style="margin-bottom:15px"><strong style="color:#aaa">ID:</strong> <span style="color:#fff">${user.id}</span></div>
-            <div style="margin-bottom:15px"><strong style="color:#aaa">Username:</strong> <span style="color:#fff">${user.username}</span></div>
-            <div style="margin-bottom:15px"><strong style="color:#aaa">Email:</strong> <span style="color:#fff">${user.email}</span></div>
-            <div style="margin-bottom:15px"><strong style="color:#aaa">Full Name:</strong> <span style="color:#fff">${user.full_name}</span></div>
-            <div style="margin-bottom:15px"><strong style="color:#aaa">Role:</strong> <span class="badge ${user.role === 'admin' ? 'badge-admin' : 'badge-student'}">${user.role}</span></div>
+            <div style="margin-bottom:15px"><strong style="color:#aaa">ID:</strong> <span style="color:#fff">${uid}</span></div>
+            <div style="margin-bottom:15px"><strong style="color:#aaa">Username:</strong> <span style="color:#fff">${escapeHtml(user.username)}</span></div>
+            <div style="margin-bottom:15px"><strong style="color:#aaa">Email:</strong> <span style="color:#fff">${escapeHtml(user.email)}</span></div>
+            <div style="margin-bottom:15px"><strong style="color:#aaa">Full Name:</strong> <span style="color:#fff">${escapeHtml(user.full_name)}</span></div>
+            <div style="margin-bottom:15px"><strong style="color:#aaa">Role:</strong> <span class="badge ${user.role === 'admin' ? 'badge-admin' : 'badge-student'}">${escapeHtml(user.role)}</span></div>
             <div style="margin-bottom:15px"><strong style="color:#aaa">Status:</strong> <span class="badge ${user.is_active ? 'badge-active' : 'badge-inactive'}">${user.is_active ? 'Active' : 'Inactive'}</span></div>
             <div style="margin-bottom:15px"><strong style="color:#aaa">Created:</strong> <span style="color:#fff">${user.created_at ? new Date(user.created_at).toLocaleString() : 'Unknown'}</span></div>
             <hr style="border-color:rgba(255,255,255,0.1);margin:20px 0">
@@ -114,11 +130,11 @@ async function viewUser(userId) {
                     <option value="student" ${user.role === 'student' ? 'selected' : ''}>Student</option>
                     <option value="admin" ${user.role === 'admin' ? 'selected' : ''}>Admin</option>
                 </select>
-                <button onclick="changeUserRole(${user.id})" class="btn btn-primary">Update Role</button>
+                <button onclick="changeUserRole(${uid})" class="btn btn-primary">Update Role</button>
             </div>
         `;
     } catch (err) {
-        body.innerHTML = `<p style="color:#e74c3c">Error: ${err.message}</p>`;
+        body.innerHTML = `<p style="color:#e74c3c">Error: ${escapeHtml(err.message)}</p>`;
     }
 }
 
@@ -167,11 +183,13 @@ async function deleteUser(userId) {
 function switchAdminTab(tab, btn) {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(`admin-${tab}`).classList.add('active');
+    if (btn) btn.classList.add('active');
+    const panel = document.getElementById(`admin-${tab}`);
+    if (panel) panel.classList.add('active');
 
     if (tab === 'attendance') loadAdminAttendance();
     if (tab === 'actions') loadAdminActions();
+    if (tab === 'settings') loadAdminSettings();
 }
 
 async function loadAdminAttendance() {
@@ -188,21 +206,22 @@ async function loadAdminAttendance() {
 
         let html = '<table><thead><tr><th>ID</th><th>User ID</th><th>Date/Time</th><th>Method</th><th>Status</th></tr></thead><tbody>';
         result.records.forEach(r => {
-            const dt = r.timestamp ? new Date(r.timestamp).toLocaleString() : 'Unknown';
+            const dtObj = r.timestamp ? new Date(r.timestamp) : null;
+            const dt = dtObj && !isNaN(dtObj.getTime()) ? dtObj.toLocaleString() : 'Unknown';
             const methodIcons = { face: '👤', fingerprint: '🖐️', web_manual: '🌐' };
             const icon = methodIcons[r.method] || '📋';
             html += `<tr>
-                <td>${r.id}</td>
-                <td>${r.user_id}</td>
-                <td>${dt}</td>
-                <td>${icon} ${r.method}</td>
-                <td><span class="badge badge-active">${r.status}</span></td>
+                <td>${Number(r.id)}</td>
+                <td>${Number(r.user_id)}</td>
+                <td>${escapeHtml(dt)}</td>
+                <td>${icon} ${escapeHtml(r.method)}</td>
+                <td><span class="badge badge-active">${escapeHtml(r.status)}</span></td>
             </tr>`;
         });
         html += '</tbody></table>';
         container.innerHTML = html;
     } catch (err) {
-        container.innerHTML = `<p style="color:#e74c3c">Error: ${err.message}</p>`;
+        container.innerHTML = `<p style="color:#e74c3c">Error: ${escapeHtml(err.message)}</p>`;
     }
 }
 
@@ -220,53 +239,70 @@ async function loadAdminActions() {
 
         let html = '<table><thead><tr><th>ID</th><th>Admin ID</th><th>Action</th><th>Target User</th><th>Details</th><th>Date</th></tr></thead><tbody>';
         actions.forEach(a => {
-            const dt = a.created_at ? new Date(a.created_at).toLocaleString() : 'Unknown';
+            const dtObj = a.created_at ? new Date(a.created_at) : null;
+            const dt = dtObj && !isNaN(dtObj.getTime()) ? dtObj.toLocaleString() : 'Unknown';
             html += `<tr>
-                <td>${a.id}</td>
-                <td>${a.admin_id}</td>
-                <td><span class="badge badge-student">${a.action}</span></td>
-                <td>${a.target_user_id || '-'}</td>
-                <td>${a.details || '-'}</td>
-                <td>${dt}</td>
+                <td>${Number(a.id)}</td>
+                <td>${Number(a.admin_id)}</td>
+                <td><span class="badge badge-student">${escapeHtml(a.action)}</span></td>
+                <td>${a.target_user_id != null ? Number(a.target_user_id) : '-'}</td>
+                <td>${escapeHtml(a.details || '-')}</td>
+                <td>${escapeHtml(dt)}</td>
             </tr>`;
         });
         html += '</tbody></table>';
         container.innerHTML = html;
     } catch (err) {
-        container.innerHTML = `<p style="color:#e74c3c">Error: ${err.message}</p>`;
+        container.innerHTML = `<p style="color:#e74c3c">Error: ${escapeHtml(err.message)}</p>`;
     }
 }
 
-function saveSettings() {
-    const faceVal = document.getElementById('faceThreshold').value;
-    const fpVal = document.getElementById('fpThreshold').value;
+function _applySettingsToInputs(settings) {
+    const faceSlider = document.getElementById('faceThreshold');
+    const fpSlider = document.getElementById('fpThreshold');
+    if (faceSlider && settings.face_threshold != null) {
+        faceSlider.value = settings.face_threshold;
+        _setText('faceThresholdVal', parseFloat(faceSlider.value).toFixed(2));
+    }
+    if (fpSlider && settings.fingerprint_threshold != null) {
+        fpSlider.value = settings.fingerprint_threshold;
+        _setText('fpThresholdVal', parseFloat(fpSlider.value).toFixed(2));
+    }
+}
 
-    localStorage.setItem('bio_face_threshold', faceVal);
-    localStorage.setItem('bio_fp_threshold', fpVal);
+async function loadAdminSettings() {
+    try {
+        const settings = await getAdminSettings();
+        _applySettingsToInputs(settings);
+    } catch (err) {
+        showMessage(err.message, 'error');
+    }
+}
 
-    document.getElementById('faceThresholdVal').textContent = parseFloat(faceVal).toFixed(2);
-    document.getElementById('fpThresholdVal').textContent = parseFloat(fpVal).toFixed(2);
-
-    showMessage('Settings saved locally', 'success');
+async function saveSettings() {
+    const faceEl = document.getElementById('faceThreshold');
+    const fpEl = document.getElementById('fpThreshold');
+    if (!faceEl || !fpEl) return;
+    try {
+        const settings = await updateAdminSettings(faceEl.value, fpEl.value);
+        _applySettingsToInputs(settings);
+        showMessage('Settings saved and applied on the server', 'success');
+    } catch (err) {
+        showMessage(err.message, 'error');
+    }
 }
 
 document.addEventListener('DOMContentLoaded', function() {
     const faceSlider = document.getElementById('faceThreshold');
     const fpSlider = document.getElementById('fpThreshold');
     if (faceSlider) {
-        const saved = localStorage.getItem('bio_face_threshold');
-        if (saved) faceSlider.value = saved;
-        document.getElementById('faceThresholdVal').textContent = parseFloat(faceSlider.value).toFixed(2);
         faceSlider.addEventListener('input', function() {
-            document.getElementById('faceThresholdVal').textContent = parseFloat(this.value).toFixed(2);
+            _setText('faceThresholdVal', parseFloat(this.value).toFixed(2));
         });
     }
     if (fpSlider) {
-        const saved = localStorage.getItem('bio_fp_threshold');
-        if (saved) fpSlider.value = saved;
-        document.getElementById('fpThresholdVal').textContent = parseFloat(fpSlider.value).toFixed(2);
         fpSlider.addEventListener('input', function() {
-            document.getElementById('fpThresholdVal').textContent = parseFloat(this.value).toFixed(2);
+            _setText('fpThresholdVal', parseFloat(this.value).toFixed(2));
         });
     }
 });

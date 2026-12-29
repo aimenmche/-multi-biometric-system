@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS admin_actions (
     FOREIGN KEY (admin_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+-- System settings: configurable matching thresholds managed by admins
+CREATE TABLE IF NOT EXISTS system_settings (
+    key VARCHAR(50) PRIMARY KEY,
+    value VARCHAR(100) NOT NULL
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_biometric_user_type ON biometric_data(user_id, biometric_type);
 CREATE INDEX IF NOT EXISTS idx_attendance_user ON attendance_logs(user_id);

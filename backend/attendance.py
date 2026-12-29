@@ -1,8 +1,15 @@
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from models import AttendanceLog, User
-from schemas import AttendanceResponse
+from models import AttendanceLog
+
+
+ALLOWED_METHODS = frozenset({"web_manual", "face", "fingerprint"})
+ALLOWED_STATUSES = frozenset({"present", "late", "absent"})
+
+
+def utc_today() -> date:
+    return datetime.now(timezone.utc).date()
 
 
 def log_attendance(
@@ -17,6 +24,7 @@ def log_attendance(
         method=method,
         status=status,
         ip_address=ip_address,
+        timestamp=datetime.now(timezone.utc),
     )
     db.add(record)
     db.commit()
@@ -49,16 +57,18 @@ def get_attendance_summary(db: Session, date_filter: date = None) -> dict:
         func.count(AttendanceLog.id).label("count"),
     )
     if date_filter:
-        query = query.filter(func.date(AttendanceLog.timestamp) == date_filter)
+        # Timestamps are stored in UTC, so date buckets are UTC calendar days.
+        query = query.filter(func.date(AttendanceLog.timestamp) == date_filter.isoformat())
 
     summary = query.group_by(AttendanceLog.status).all()
     result = {row.status: row.count for row in summary}
-    result["total"] = sum(result.values())
+    result["total"] = sum(row.count for row in summary)
     return result
 
 
 def has_checked_in_today(db: Session, user_id: int) -> bool:
-    today = date.today()
+    # Use the same UTC calendar date as stored UTC timestamps, not local server date.
+    today = utc_today().isoformat()
     record = (
         db.query(AttendanceLog)
         .filter(
