@@ -15,15 +15,15 @@
             <div id="message"></div>
 
             <div class="biometric-options">
-                <div class="biometric-option selected" onclick="selectLoginOption('password')">
+                <div class="biometric-option selected" onclick="selectLoginOption('password', this)">
                     <div class="icon">🔑</div>
                     <div class="label">Password</div>
                 </div>
-                <div class="biometric-option" onclick="selectLoginOption('face')">
+                <div class="biometric-option" onclick="selectLoginOption('face', this)">
                     <div class="icon">👤</div>
                     <div class="label">Face Login</div>
                 </div>
-                <div class="biometric-option" onclick="selectLoginOption('fingerprint')">
+                <div class="biometric-option" onclick="selectLoginOption('fingerprint', this)">
                     <div class="icon">🖐️</div>
                     <div class="label">Fingerprint</div>
                 </div>

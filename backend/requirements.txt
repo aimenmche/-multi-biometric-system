@@ -4,7 +4,8 @@ sqlalchemy>=2.0.0
 python-multipart>=0.0.9
 python-jose[cryptography]>=3.3.0
 bcrypt>=4.2.0
-opencv-python>=4.10.0
+# OpenCV 5 removed cv2.CascadeClassifier, which face detection relies on.
+opencv-python>=4.10.0,<5
 numpy>=2.0.0
 pillow>=11.0.0
 python-dotenv>=1.0.0

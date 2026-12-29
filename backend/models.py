@@ -1,7 +1,13 @@
-from sqlalchemy import Column, Integer, String, DateTime, Float, Text, Enum, ForeignKey
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
 from sqlalchemy.sql import func
 import enum
 from database import Base
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class UserRole(str, enum.Enum):
@@ -19,8 +25,8 @@ class User(Base):
     full_name = Column(String(100), nullable=False)
     role = Column(String(20), default=UserRole.STUDENT.value)
     is_active = Column(Integer, default=1)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=_utcnow)
 
 
 class BiometricData(Base):
@@ -31,7 +37,7 @@ class BiometricData(Base):
     biometric_type = Column(String(20), nullable=False)
     encrypted_template = Column(Text, nullable=False)
     template_hash = Column(String(255), nullable=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
 
 
 class AttendanceLog(Base):
@@ -39,10 +45,17 @@ class AttendanceLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+    timestamp = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())
     method = Column(String(20), nullable=False)
     status = Column(String(20), default="present")
     ip_address = Column(String(45), nullable=True)
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key = Column(String(50), primary_key=True)
+    value = Column(String(100), nullable=False)
 
 
 class AdminAction(Base):
@@ -53,4 +66,4 @@ class AdminAction(Base):
     action = Column(String(255), nullable=False)
     target_user_id = Column(Integer, nullable=True)
     details = Column(Text, nullable=True)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    created_at = Column(DateTime(timezone=True), default=_utcnow, server_default=func.now())

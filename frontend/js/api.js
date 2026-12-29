@@ -1,6 +1,26 @@
-const API_BASE = window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1')
-    ? 'http://localhost:8000'
-    : window.location.origin;
+const API_BASE = (function () {
+    const loc = window.location;
+    if (loc.protocol === 'http:' || loc.protocol === 'https:') {
+        // Same origin when served by the backend (or already on port 8000).
+        if ((loc.pathname && loc.pathname.startsWith('/static/')) || loc.port === '8000') {
+            return loc.origin;
+        }
+        if (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1') {
+            return loc.protocol + '//127.0.0.1:8000';
+        }
+        return loc.origin;
+    }
+    return 'http://127.0.0.1:8000';
+})();
+
+function escapeHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 function getToken() {
     return localStorage.getItem('bio_token') || sessionStorage.getItem('bio_token');
@@ -21,7 +41,13 @@ function clearToken() {
 
 function getStoredUser() {
     const u = localStorage.getItem('bio_user') || sessionStorage.getItem('bio_user');
-    return u ? JSON.parse(u) : null;
+    if (!u) return null;
+    try {
+        return JSON.parse(u);
+    } catch (e) {
+        clearStoredUser();
+        return null;
+    }
 }
 
 function setStoredUser(user, remember) {
@@ -36,6 +62,23 @@ function setStoredUser(user, remember) {
 function clearStoredUser() {
     localStorage.removeItem('bio_user');
     sessionStorage.removeItem('bio_user');
+}
+
+function _formatApiError(data, status) {
+    if (data && typeof data.detail === 'string' && data.detail.trim()) {
+        return data.detail;
+    }
+    if (data && Array.isArray(data.detail) && data.detail.length > 0) {
+        const msgs = data.detail.map(item => {
+            if (item && typeof item.msg === 'string') {
+                const field = Array.isArray(item.loc) ? item.loc.filter(x => x !== 'body').join('.') : '';
+                return field ? `${field}: ${item.msg}` : item.msg;
+            }
+            return String(item);
+        });
+        return msgs.join('; ');
+    }
+    return `HTTP ${status}: Request failed`;
 }
 
 async function apiRequest(method, path, body, isFormData) {
@@ -57,21 +100,28 @@ async function apiRequest(method, path, body, isFormData) {
         config.body = isFormData ? body : JSON.stringify(body);
     }
 
+    let response;
     try {
-        const response = await fetch(`${API_BASE}${path}`, config);
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.detail || `HTTP ${response.status}: Request failed`);
-        }
-
-        return data;
+        response = await fetch(`${API_BASE}${path}`, config);
     } catch (error) {
-        if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-            throw new Error('Cannot connect to server. Make sure the backend is running on port 8000.');
-        }
-        throw error;
+        throw new Error('Cannot connect to server. Make sure the backend is running on port 8000.');
     }
+
+    const text = await response.text();
+    let data = null;
+    if (text) {
+        try {
+            data = JSON.parse(text);
+        } catch (e) {
+            data = null;
+        }
+    }
+
+    if (!response.ok) {
+        throw new Error(_formatApiError(data, response.status));
+    }
+
+    return data;
 }
 
 async function loginUser(username, password) {
@@ -82,21 +132,21 @@ async function registerUser(userData) {
     return apiRequest('POST', '/api/register', userData);
 }
 
-async function loginWithFace(faceImageB64) {
+async function apiLoginWithFace(faceImageB64) {
     return apiRequest('POST', '/api/login-face', {
         biometric_type: 'face',
         template_data: faceImageB64,
     });
 }
 
-async function loginWithFingerprint(fpCode) {
+async function apiLoginWithFingerprint(fpCode) {
     return apiRequest('POST', '/api/login-fingerprint', {
         biometric_type: 'fingerprint',
         template_data: fpCode,
     });
 }
 
-async function registerBiometric(userId, type, data) {
+async function apiRegisterBiometric(userId, type, data) {
     return apiRequest('POST', '/api/register-biometric', {
         user_id: userId,
         biometric_type: type,
@@ -125,8 +175,23 @@ async function getMyAttendance(limit) {
 }
 
 async function getAttendanceSummary(dateStr) {
-    const q = dateStr ? `?date_str=${dateStr}` : '';
+    const q = dateStr ? `?date_str=${encodeURIComponent(dateStr)}` : '';
     return apiRequest('GET', `/api/attendance/summary${q}`);
+}
+
+async function getBiometricSummary() {
+    return apiRequest('GET', '/admin/biometrics/summary');
+}
+
+async function getAdminSettings() {
+    return apiRequest('GET', '/admin/settings');
+}
+
+async function updateAdminSettings(faceThreshold, fingerprintThreshold) {
+    return apiRequest('PUT', '/admin/settings', {
+        face_threshold: parseFloat(faceThreshold),
+        fingerprint_threshold: parseFloat(fingerprintThreshold),
+    });
 }
 
 async function adminGetUsers(search) {
